@@ -184,7 +184,18 @@ EOF
         rlRun "pidof rsyslogd" 0 "Verify that rsyslog did not stop"
         # greping CLIENT_IP not working as on some enviroments IPV-6 is used, TC can be adjusted to check if catched string beatween "from" and "will" is valid IP address
         rlAssertGrep "rsyslogd[^:]*: netstream session.*from.*will be closed due to error" /var/log/bz1326216-rsyslog.log -E
-        rlAssertGrep "rsyslogd[^:]*: not permitted to talk to peer '[^']+', certificate invalid" /var/log/bz1326216-rsyslog.log -E
+        # The message format differs across rsyslog versions because the
+        # remote hostname was only added to TLS error messages in upstream
+        # commit de5069c26 ("TLS subsystem: add remote hostname to error
+        # reporting"), first released in rsyslog 8.2312.0.  Mapping to RHEL:
+        #   RHEL 8.10, 9.0-9.5 (rsyslog 8.2102.0 / 8.2310.0) - old format
+        #   RHEL 9.6+, 10.0+    (rsyslog 8.2412.0 and newer)  - new format
+        # A single grep is therefore not feasible across all RHEL versions.
+        if rsyslogVersion ">=8.2312"; then
+            rlAssertGrep "rsyslogd[^:]*: not permitted to talk to peer '[^']+', certificate invalid" /var/log/bz1326216-rsyslog.log -E
+        else
+            rlAssertGrep "rsyslogd[^:]*: not permitted to talk to peer, certificate invalid" /var/log/bz1326216-rsyslog.log -E
+        fi
         # seems that info is not always accurate, sometimes it's "certificate invalid: signer not found insted of next line"
         #rlAssertGrep "rsyslogd: invalid cert info:.*certificate valid from Thu Jan 29 00:00:00 2004 to Thu Jan 29 00:00:00 2015" /var/log/bz1326216-rsyslog.log -E
     rlPhaseEnd
