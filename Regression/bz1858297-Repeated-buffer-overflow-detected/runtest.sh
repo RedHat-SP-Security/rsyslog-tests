@@ -136,17 +136,30 @@ EOF
     rsyslogResetLogFilePointer /var/log/messages
     journal_cursor=$(journalctl -u rsyslog -n 0 --show-cursor 2>/dev/null | grep 'cursor:' | sed 's/.*cursor: //')
     rlLogInfo "Opening 1024 connections to test for buffer overflow"
-    CleanupRegister 'rlRun "kill \$(pidof sleep)"'
+    # Hold the connections open via a single fifo instead of a dedicated
+    # `sleep | nc` pipeline per connection.  The pipeline variant spawns
+    # three processes per connection (about 3000 in total) which can
+    # exhaust memory on smaller guests - seen on aarch64 where the test
+    # died with "fork: Cannot allocate memory" and a segfault.  With the
+    # fifo there is only one nc process per connection.
+    rlRun "mkfifo $TmpDir/hold" 0 "Create fifo to hold the connections open"
+    exec 9<>$TmpDir/hold
+    CleanupRegister "rlRun 'kill \$CONN_PIDS 2>/dev/null' 0-255 'Closing the test connections'"
+    CONN_PIDS=""
     progressHeader 1024
     for ((i = 30000; i <= 31024; i++)); do
-      (
-        sleep 1200 | nc --ssl --ssl-cert /etc/rsyslog.d/client-cert.pem \
-          --ssl-key /etc/rsyslog.d/client-key.pem \
-          127.0.0.1 6514 &>/dev/null &
-      )
+      nc --ssl --ssl-cert /etc/rsyslog.d/client-cert.pem \
+        --ssl-key /etc/rsyslog.d/client-key.pem \
+        127.0.0.1 6514 <$TmpDir/hold &>/dev/null &
+      CONN_PIDS+=" $!"
       progressDraw $((i - 30000))
     done
     progressFooter
+    # make sure the connections were really established, otherwise the
+    # buffer-overflow scenario would silently not be exercised
+    sleep 5
+    ESTAB=$(ss -tn state established '( dport = :6514 )' | grep -c ESTAB)
+    rlAssertGreaterOrEqual "At least 1000 TLS connections should be established" $ESTAB 1000
     rlRun "echo 'muj test' | nc --ssl --ssl-cert /etc/rsyslog.d/client-cert.pem --ssl-key /etc/rsyslog.d/client-key.pem 127.0.0.1 6514"
     rlRun -s "journalctl -u rsyslog -l --after-cursor='$journal_cursor' --no-pager"
     rlAssertNotGrep "code=dumped" $rlRun_LOG
