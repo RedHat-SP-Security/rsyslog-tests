@@ -357,11 +357,6 @@ EOF
         rlRun "rsyslogServiceStatus"
         since=$(date +"%F %T")
         sleep 1
-        # Hold several concurrent TCP sessions open so that the per-listener
-        # maxsessions="1" limit is exceeded deterministically.  Relying only
-        # on the omfwd reconnect churn is racy - on fast machines (aarch64,
-        # x86_64) the old session is always gone before a new one arrives
-        # and the drop message never fires.
         for i in {1..5}; do
             sleep 5 > /dev/tcp/127.0.0.1/514 &
         done
