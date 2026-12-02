@@ -32,6 +32,9 @@ adjust+:
             extra-nitrate: TC#0612984
             id: 8e2d09dd-7901-4132-b200-1cadb5b7d373
         /client_anon:
+            adjust+:
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
             extra-nitrate: TC#0612982
@@ -50,6 +53,8 @@ adjust+:
               - enabled: false
                 when: distro < rhel-8.2
                 continue: false
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
                 SERVER_NO_CERT: 1
@@ -66,6 +71,9 @@ adjust+:
             extra-nitrate: TC#0610733
             id: 3d2f3d72-5df9-42ed-8214-5f6ea9b79eb8
         /client_anon:
+            adjust+:
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
             extra-nitrate: TC#0612979
@@ -84,6 +92,8 @@ adjust+:
               - enabled: false
                 when: distro < rhel-8.2
                 continue: false
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
                 SERVER_NO_CERT: 1
@@ -105,6 +115,9 @@ adjust+:
             extra-nitrate: TC#0612998
             id: 778ede9b-d620-443e-9ec0-8a14d51194f9
         /client_anon:
+            adjust+:
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
             extra-nitrate: TC#0612996
@@ -123,6 +136,8 @@ adjust+:
               - enabled: false
                 when: distro == rhel-10.0
                 because: OpenSSL anon TLS handshake failure in rsyslog 8.2412.0-1, fixed in later NVR
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
                 SERVER_NO_CERT: 1
@@ -140,6 +155,9 @@ adjust+:
             extra-nitrate: TC#0610735
             id: 6d852aa5-7e01-4f14-9d08-36fbba09347d
         /client_anon:
+            adjust+:
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
             extra-nitrate: TC#0612993
@@ -158,6 +176,8 @@ adjust+:
               - enabled: false
                 when: distro == rhel-10.0
                 because: OpenSSL anon TLS handshake failure in rsyslog 8.2412.0-1, fixed in later NVR
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
                 SERVER_NO_CERT: 1
@@ -180,6 +200,9 @@ adjust+:
             extra-nitrate: TC#0612991
             id: 6a476ac2-5333-408c-b8c0-ef497ae47dbf
         /client_anon:
+            adjust+:
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
             extra-nitrate: TC#0612989
@@ -194,6 +217,9 @@ adjust+:
               - verifies: https://bugzilla.redhat.com/show_bug.cgi?id=2077423
             id: 2d892384-a078-44f2-9a78-20d1edb0f6ea
         /both_anon:
+            adjust+:
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
                 SERVER_NO_CERT: 1
@@ -211,6 +237,9 @@ adjust+:
             extra-nitrate: TC#0610734
             id: 7998f1a3-f009-4c23-9009-176b9f9d471c
         /client_anon:
+            adjust+:
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
             extra-nitrate: TC#0612986
@@ -225,6 +254,9 @@ adjust+:
               - verifies: https://bugzilla.redhat.com/show_bug.cgi?id=2077423
             id: bcc29927-c547-4b5f-aff8-6d066320875f
         /both_anon:
+            adjust+:
+              - enabled: false
+                when: fips == yes
             environment+:
                 CLIENT_NO_CERT: 1
                 SERVER_NO_CERT: 1
