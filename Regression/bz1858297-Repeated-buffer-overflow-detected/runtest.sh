@@ -136,17 +136,13 @@ EOF
     rsyslogResetLogFilePointer /var/log/messages
     journal_cursor=$(journalctl -u rsyslog -n 0 --show-cursor 2>/dev/null | grep 'cursor:' | sed 's/.*cursor: //')
     rlLogInfo "Opening 1024 connections to test for buffer overflow"
-    rlRun "mkfifo $TmpDir/hold" 0 "Create fifo to hold the connections open"
-    exec 9<>$TmpDir/hold
-    CleanupRegister "rlRun 'kill \$CONN_PIDS 2>/dev/null' 0-255 'Closing the test connections'"
-    CONN_PIDS=""
+    CleanupRegister "rlRun 'kill \$(jobs -p) 2>/dev/null' 0-255 'Closing the test connections'"
     progressHeader 1024
-    for ((i = 30000; i <= 31024; i++)); do
-      nc --ssl --ssl-cert /etc/rsyslog.d/client-cert.pem \
+    for i in {1..1024}; do
+      sleep 1200 | nc --ssl --ssl-cert /etc/rsyslog.d/client-cert.pem \
         --ssl-key /etc/rsyslog.d/client-key.pem \
-        127.0.0.1 6514 <$TmpDir/hold &>/dev/null &
-      CONN_PIDS+=" $!"
-      progressDraw $((i - 30000))
+        127.0.0.1 6514 &>/dev/null &
+      progressDraw $i
     done
     progressFooter
     sleep 5
