@@ -37,7 +37,6 @@ tier: '1'
             SERVER_DRIVER: ossl
             CLIENT_DRIVER: ossl
     /cross:
-        tier: '2'
         /gtls_to_ossl:
             environment+:
                 SERVER_DRIVER: ossl
@@ -63,7 +62,6 @@ tier: '1'
             SERVER_DRIVER: ossl
             CLIENT_DRIVER: ossl
     /cross:
-        tier: '2'
         /gtls_to_ossl:
             environment+:
                 SERVER_DRIVER: ossl

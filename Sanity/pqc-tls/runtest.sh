@@ -87,19 +87,6 @@ KEM_SCENARIOS=(
     "classical:hybrid:0:"
 )
 
-# Verify that the public key embedded in a certificate matches the private key,
-# then display the full certificate text for the test log.
-# Args: $1=cert_file, $2=key_file, $3=label
-verify_cert_key_pair() {
-    local cert="$1" key="$2" label="$3"
-    local cert_pub key_pub
-    cert_pub=$(openssl x509 -noout -pubkey -in "${cert}" | sha256sum)
-    key_pub=$(openssl pkey -pubout -in "${key}" | sha256sum)
-    rlAssertEquals "${label}: public key in cert matches private key" \
-        "${cert_pub}" "${key_pub}"
-    rlRun "openssl x509 -in '${cert}' -text -noout" 0 "Show ${label} certificate"
-}
-
 # Generate CA, server, and client certificates for the current CERT_ALG,
 # verify each key pair, and install everything into CERTDIR.
 prepare_certificates() {
@@ -128,13 +115,12 @@ prepare_certificates() {
 
     rlRun "rm -f ./*.csr" 0 "Remove intermediate CSR files"
 
-    verify_cert_key_pair "ca.pem"     "ca.key"     "CA"
-    verify_cert_key_pair "server.pem" "server.key" "server"
-    verify_cert_key_pair "client.pem" "client.key" "client"
+    rsyslogVerifyCertKeyPair "ca.pem"     "ca.key"     "CA"
+    rsyslogVerifyCertKeyPair "server.pem" "server.key" "server"
+    rsyslogVerifyCertKeyPair "client.pem" "client.key" "client"
 
-    rlRun "mkdir -p ${CERTDIR} && chmod 700 ${CERTDIR}"
     rlRun "cp ./*.pem ./*.key ${CERTDIR}/"
-    rlRun "chmod 400 ${CERTDIR}/* && restorecon -R ${CERTDIR}"
+    CleanupRegister "rlRun 'rm -f ${CERTDIR}/ca.pem ${CERTDIR}/server.pem ${CERTDIR}/server.key ${CERTDIR}/client.pem ${CERTDIR}/client.key' 0 'Remove installed test certificates'"
     rlRun "ls -l ${CERTDIR}" 0 "List installed certificates and keys"
 }
 
@@ -206,22 +192,6 @@ verify_kem_scenario() {
     rlAssertGrep "Negotiated TLS1.3 group: ${expected_grp}" "$rlRun_LOG"
 }
 
-# Wait up to MAX_WAIT seconds for MSG to appear in LOGFILE.
-# Remove once rlWaitForMessage is available from the installed library package.
-# Args: $1=msg_string, $2=logfile_path, $3=max_wait_seconds (default 15)
-rlWaitForMessage() {
-    local msg="$1" logfile="$2" max_wait="${3:-15}"
-    local i
-    for i in $(seq 1 "${max_wait}"); do
-        grep -qF "${msg}" "${logfile}" && {
-            rlLog "Message delivered after ${i}s"
-            return 0
-        }
-        sleep 1
-    done
-    return 1
-}
-
 rlJournalStart && {
   rlPhaseStartSetup && {
     rlRun "rlCheckRecommended; rlCheckRequired" || rlDie "cannot continue"
@@ -230,6 +200,8 @@ rlJournalStart && {
     rlRun "rsyslogSetup"
     CleanupRegister 'rlRun "rsyslogServerCleanup"'
     rlRun "rsyslogServerSetup"
+    CleanupRegister 'rlRun "rsyslogServiceStop" 0,255 "Stop client rsyslog"'
+    CleanupRegister 'rlRun "rsyslogServerStop"  0,255 "Stop server rsyslog"'
     rlRun "TmpDir=\$(mktemp -d)" 0 "Creating tmp directory"
     CleanupRegister "rlRun 'rm -r $TmpDir' 0 'Removing tmp directory'"
     CleanupRegister 'rlRun "popd"'
@@ -249,9 +221,9 @@ rlJournalStart && {
     fi
 
     # Log available algorithms for diagnostic purposes — no parsing, no conditional logic.
-    rlRun "openssl list -kem-algorithms" 0,1 "List available OpenSSL KEM algorithms"
-    rlRun "gnutls-cli --list | grep -E '^(Groups|Public Key Systems|PK-signatures):'" \
-        0,1 "List GnuTLS KEM groups, public key systems, and PK-signatures"
+    # rlRun "openssl list -kem-algorithms" 0,1 "List available OpenSSL KEM algorithms"
+    # rlRun "gnutls-cli --list | grep -E '^(Groups|Public Key Systems|PK-signatures):'" \
+    #     0,1 "List GnuTLS KEM groups, public key systems, and PK-signatures"
 
     prepare_certificates
 
