@@ -1448,6 +1448,34 @@ rsyslogCatLogFileFromPointer() {
   tail -c +$bytes "$file"
 }
 
+# Wait up to MAX_WAIT seconds for MSG to appear in LOGFILE.
+# Args: $1=msg_string, $2=logfile_path, $3=max_wait_seconds (default 15)
+rlWaitForMessage() {
+    local msg="$1" logfile="$2" max_wait="${3:-15}"
+    local i
+    for i in $(seq 1 "${max_wait}"); do
+        grep -qF "${msg}" "${logfile}" && {
+            rlLog "Message delivered after ${i}s"
+            return 0
+        }
+        sleep 1
+    done
+    return 1
+}
+
+# Verify that the public key embedded in a certificate matches the private key,
+# then display the full certificate text for the test log.
+# Args: $1=cert_file, $2=key_file, $3=label
+rsyslogVerifyCertKeyPair() {
+    local cert="$1" key="$2" label="$3"
+    local cert_pub key_pub
+    cert_pub=$(openssl x509 -noout -pubkey -in "${cert}" | sha256sum)
+    key_pub=$(openssl pkey -pubout -in "${key}" | sha256sum)
+    rlAssertEquals "${label}: public key in cert matches private key" \
+        "${cert_pub}" "${key_pub}"
+    rlRun "openssl x509 -in '${cert}' -text -noout" 0 "Show ${label} certificate"
+}
+
 # wait until a file is growing or the pattern is found
 # $1 - file to monitor
 # $2 - pattern to search for, do not search for it if empty
