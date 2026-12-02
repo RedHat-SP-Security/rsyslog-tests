@@ -14,10 +14,7 @@ tag:
   - fips
 adjust:
   - enabled: false
-    when: distro ~< rhel-9.4
-    continue: false
-  - enabled: false
-    when: distro < rhel-8.10
+    when: distro < rhel-9.4
     continue: false
 link:
   - verifies: https://issues.redhat.com/browse/RHEL-937

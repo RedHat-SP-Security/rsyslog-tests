@@ -136,17 +136,18 @@ EOF
     rsyslogResetLogFilePointer /var/log/messages
     journal_cursor=$(journalctl -u rsyslog -n 0 --show-cursor 2>/dev/null | grep 'cursor:' | sed 's/.*cursor: //')
     rlLogInfo "Opening 1024 connections to test for buffer overflow"
-    CleanupRegister 'rlRun "kill \$(pidof sleep)"'
+    CleanupRegister "rlRun 'kill \$(jobs -p) 2>/dev/null' 0-255 'Closing the test connections'"
     progressHeader 1024
-    for ((i = 30000; i <= 31024; i++)); do
-      (
-        sleep 1200 | nc --ssl --ssl-cert /etc/rsyslog.d/client-cert.pem \
-          --ssl-key /etc/rsyslog.d/client-key.pem \
-          127.0.0.1 6514 &>/dev/null &
-      )
-      progressDraw $((i - 30000))
+    for i in {1..1024}; do
+      sleep 1200 | nc --ssl --ssl-cert /etc/rsyslog.d/client-cert.pem \
+        --ssl-key /etc/rsyslog.d/client-key.pem \
+        127.0.0.1 6514 &>/dev/null &
+      progressDraw $i
     done
     progressFooter
+    sleep 5
+    ESTAB=$(ss -tn '( dport = :6514 )' | grep -c ESTAB)
+    rlAssertGreaterOrEqual "At least 1000 TLS connections should be established" $ESTAB 1000
     rlRun "echo 'muj test' | nc --ssl --ssl-cert /etc/rsyslog.d/client-cert.pem --ssl-key /etc/rsyslog.d/client-key.pem 127.0.0.1 6514"
     rlRun -s "journalctl -u rsyslog -l --after-cursor='$journal_cursor' --no-pager"
     rlAssertNotGrep "code=dumped" $rlRun_LOG
