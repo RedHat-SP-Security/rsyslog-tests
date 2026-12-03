@@ -99,15 +99,20 @@ start_syslog() {
   # fixing context would avoid occasional AVC denials from other services trying to log
   [ -f /dev/log ] && rlRun "restorecon /dev/log"
   # the pid file may not exist yet when rsyslogd is slow to initialize
-  # (e.g. imjournal processing on startup), wait for it a bit so that the
-  # relabel below is not silently skipped and a mislabeled file is left
-  # behind for the next rsyslogd start
+  # (e.g. imjournal processing on startup) - wait for it so that the
+  # relabel below is not silently skipped, and fail before signaling
+  # readiness when it never appears (e.g. rsyslogd died at startup)
+  # instead of leaving a mislabeled file behind for the next start
   local i
-  for i in 1 2 3 4 5; do
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     [ -f "$PIDFILE" ] && break
     sleep 1
   done
-  [ -f "$PIDFILE" ] && rlRun "restorecon $PIDFILE"
+  if [ -f "$PIDFILE" ]; then
+    rlRun "restorecon $PIDFILE" 0 "Relabel the pid file"
+  else
+    rlFail "rsyslogd did not create $PIDFILE within 20 seconds"
+  fi
 }
 
 stop_syslog() {

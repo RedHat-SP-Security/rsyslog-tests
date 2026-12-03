@@ -1316,26 +1316,59 @@ __rsyslog_restore_dev_log() {
   }
 
 
+true <<'=cut'
+=pod
+
+=head2 rsyslogRemoveStalePidFile
+
+Removes a stale rsyslogd pid file so that the systemd service can start.
+
+    rsyslogRemoveStalePidFile
+
+A manually started rsyslogd (e.g. a foreground or debug instance run
+directly by a test) leaves its pid file behind when it exits or crashes
+and the file is then mislabeled (C<var_run_t> instead of the type the
+policy assigns), which makes the systemd service rsyslogd (C<syslogd_t>)
+fail to start with SELinux AVC denials on read/unlink. The pid file is
+only removed when it is empty or when the PID it refers to does not
+belong to a running rsyslogd, so the file of a live instance is never
+touched - including the case where an unrelated process has reused the
+recorded PID.
+
+The function is called automatically by rsyslogServiceStart and
+rsyslogServiceRestore. Tests that start the service directly with
+C<rlServiceStart rsyslog> should call it first.
+
+=cut
+
+rsyslogRemoveStalePidFile() {
+  local pidfile pid
+  # the same pid file paths as used by the tests: /var/run is a symlink
+  # to /run on current systems, both variants are checked to cover hosts
+  # where the paths are distinct
+  local pidfiles=(/var/run/rsyslogd.pid /run/rsyslogd.pid)
+  rlIsRHELLike '<8' && pidfiles=(/var/run/syslogd.pid /run/syslogd.pid)
+  for pidfile in "${pidfiles[@]}"; do
+    [[ -e "$pidfile" ]] || continue
+    pid=$(cat "$pidfile" 2>/dev/null || true)
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null \
+        && grep -q '^rsyslogd$' "/proc/$pid/comm" 2>/dev/null; then
+      rlLogInfo "rsyslogRemoveStalePidFile: $pidfile refers to a running rsyslogd (PID $pid), keeping it"
+      continue
+    fi
+    # empty file, dead PID or a PID reused by an unrelated process
+    rlLogInfo "rsyslogRemoveStalePidFile: removing stale pid file $pidfile"
+    rlRun "rm -f '$pidfile'" 0 "Remove stale pid file $pidfile"
+  done
+  return 0
+}
+
 rsyslogServiceStart() {
   local res=0
   rsyslogServiceStop || let res++
-  # remove a stale pid file before starting the service - a manually started
-  # rsyslogd (e.g. a foreground/debug instance run by a test) leaves its pid
-  # file behind when it exits or crashes and the file is then mislabeled
-  # (var_run_t instead of the type the policy assigns), which makes the
-  # systemd service rsyslogd (syslogd_t) fail to start with SELinux AVC
-  # denials on read/unlink; only remove it when the PID it refers to is
-  # no longer running
-  local __rsyslog_service_pidfile='/run/rsyslogd.pid'
-  rlIsRHELLike '<8' && __rsyslog_service_pidfile='/run/syslogd.pid'
-  if [[ -s "$__rsyslog_service_pidfile" ]]; then
-    local __rsyslog_service_pid
-    __rsyslog_service_pid=$(cat "$__rsyslog_service_pidfile" 2>/dev/null || true)
-    if [[ -z "$__rsyslog_service_pid" ]] || ! kill -0 "$__rsyslog_service_pid" 2>/dev/null; then
-      rlLogInfo "rsyslogServiceStart: removing stale pid file $__rsyslog_service_pidfile"
-      rlRun "rm -f '$__rsyslog_service_pidfile'" 0 "Remove stale pid file"
-    fi
-  fi
+  # a leftover mislabeled pid file of a manually started rsyslogd makes
+  # the systemd service fail to start with SELinux AVC denials
+  rsyslogRemoveStalePidFile
   if [[ "$1" == "--valgrind" ]]; then
     rsyslogOut=( $(mktemp) "${rsyslogOut[@]}" )
     __INTERNAL_PrintText "starting rsyslog via valgrind" "LOG"
@@ -1406,6 +1439,9 @@ rsyslogServiceRestore() {
     systemctl stop syslog.socket
   }
   __INTERNAL_PrintText "restoring rsyslog" "LOG"
+  # a leftover mislabeled pid file of a manually started rsyslogd makes
+  # the service fail to start with SELinux AVC denials
+  rsyslogRemoveStalePidFile
   rlServiceRestore rsyslog || let res++
   rlIsRHEL 5 && {
     __INTERNAL_PrintText "restoring syslog" "LOG"
