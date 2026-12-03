@@ -35,8 +35,9 @@
 #CLIENTS="nec-em16.rhts.eng.bos.redhat.com"
 
 ii=1000
-PIDFILE=/var/run/rsyslogd.pid
-rlIsRHEL '<8' && PIDFILE=/var/run/syslogd.pid
+# pid file of the manually started rsyslogd, set in the Setup phase after
+# the library is imported (shared path selection via rsyslogGetPidFile)
+PIDFILE=""
 
 # server part of the test
 
@@ -71,7 +72,13 @@ start_syslog() {
     # stop rsyslogd
     rlRun 'kill \$(pidof rsyslogd)'
     rlRun 'sleep 5s'
-    pidof rsyslogd && { rlRun 'kill -9 \$(pidof rsyslogd)'; rlRun 'rm -f $PIDFILE'; }
+    pidof rsyslogd && rlRun 'kill -9 \$(pidof rsyslogd)'
+    # remove the pid file unconditionally - it is also left behind when
+    # rsyslogd exits cleanly or crashes on the signal, and a leftover file
+    # created by this manually started instance is mislabeled (var_run_t),
+    # which makes the systemd service rsyslogd (syslogd_t) fail to start
+    # with SELinux AVC denials in the tests that follow
+    rlRun 'rm -f $PIDFILE'
     :
   "
   case $MODE in
@@ -92,7 +99,23 @@ start_syslog() {
   # run restorecon /dev/log since it will have wrong context (because of manual start)
   # fixing context would avoid occasional AVC denials from other services trying to log
   [ -f /dev/log ] && rlRun "restorecon /dev/log"
-  rlRun "restorecon $PIDFILE"
+  # the pid file may not exist yet when rsyslogd is slow to initialize
+  # (e.g. imjournal processing on startup) - wait for it and verify that
+  # it refers to a live rsyslogd before declaring the start successful;
+  # a leftover file of a previous instance must not signal readiness
+  local i pid
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    [ -f "$PIDFILE" ] && break
+    sleep 1
+  done
+  pid=$(cat "$PIDFILE" 2>/dev/null || true)
+  if rsyslogPidIsLiveRsyslogd "$pid"; then
+    rlRun "restorecon $PIDFILE" 0 "Relabel the pid file"
+    return 0
+  else
+    rlFail "rsyslogd did not create $PIDFILE with a live rsyslogd PID within 20 seconds"
+    return 1
+  fi
 }
 
 stop_syslog() {
@@ -102,13 +125,20 @@ stop_syslog() {
 Server() {
   rlPhaseStartTest "Server, $MODE"
     # server setup goes here
-    start_syslog
-    rlRun "syncSet SERVER_READY_$MODE"
+    if start_syslog; then
+      rlRun "syncSet SERVER_READY_$MODE"
 
-    rlRun "syncExp CLIENT_DONE_$MODE"
-    rlRun "sleep 5s"
-    # check that the test message has been delivered => communication works fine
-    rlRun "check_messages"
+      rlRun "syncExp CLIENT_DONE_$MODE"
+      rlRun "sleep 5s"
+      # check that the test message has been delivered => communication works fine
+      rlRun "check_messages"
+    else
+      # rsyslogd did not start - the phase is already failed, do not run
+      # the scenario; raise the readiness flag with a failure value so
+      # the client is not left waiting on syncExp until the sync timeout
+      rlLog "server rsyslogd failed to start in mode $MODE, skipping the scenario"
+      rlRun "syncSet SERVER_READY_$MODE startup_failed" 0 "Signal startup failure to the client"
+    fi
     stop_syslog
   rlPhaseEnd
 }
@@ -116,33 +146,55 @@ Server() {
 Client() {
   rlPhaseStartTest "Client, $MODE"
     # client action goes here
-    start_syslog
-    rlRun "syncExp SERVER_READY_$MODE"
+    local client_started=0
+    start_syslog && client_started=1
 
-    tcfChk "Send $ii messages" && {
-      local res=0
-      progressHeader $ii 1
-      for i in `seq $ii`; do
-        progressDraw $i
-        logger -p local2.error "communication test $MODE '$i'" || {
-          let res++
-          break
-        }
-      done
-      progressFooter
-      (exit $res)
-    tcfFin; }
-    rlRun "syncSet CLIENT_DONE_$MODE"
-    rlRun "sleep 5s"
-    rlRun "check_messages"
+    # wait for the server readiness flag whatever our own state is - the
+    # flag carries a failure value when the server rsyslogd did not start
+    rlRun -s "syncExp SERVER_READY_$MODE" 0 "Wait for the server to be ready"
+    if grep -q startup_failed "$rlRun_LOG"; then
+      rlFail "server rsyslogd failed to start in mode $MODE, skipping the scenario"
+      rm -f "$rlRun_LOG"
+      # release the server from its wait so it does not hit the sync timeout
+      rlRun "syncSet CLIENT_DONE_$MODE" 0 "Release the server"
+      stop_syslog
+    elif [[ "$client_started" == 1 ]]; then
+      rm -f "$rlRun_LOG"
 
-    stop_syslog
+      tcfChk "Send $ii messages" && {
+        local res=0
+        progressHeader $ii 1
+        for i in `seq $ii`; do
+          progressDraw $i
+          logger -p local2.error "communication test $MODE '$i'" || {
+            let res++
+            break
+          }
+        done
+        progressFooter
+        (exit $res)
+      tcfFin; }
+      rlRun "syncSet CLIENT_DONE_$MODE"
+      rlRun "sleep 5s"
+      rlRun "check_messages"
+
+      stop_syslog
+    else
+      # our own rsyslogd did not start (already failed in start_syslog);
+      # release the server from its wait and skip the scenario
+      rm -f "$rlRun_LOG"
+      rlRun "syncSet CLIENT_DONE_$MODE" 0 "Release the server"
+      stop_syslog
+    fi
   rlPhaseEnd
 }
 
 rlJournalStart
   rlPhaseStartSetup
     rlRun "rlImport --all" 0 "Import libraries" || rlDie "cannot continue"
+    # pid file of the manually started rsyslogd, one shared path selection
+    # with the library helpers
+    PIDFILE="$(rsyslogGetPidFile)"
     CleanupRegister 'rlRun "RpmSnapshotRevert"; rlRun "RpmSnapshotDiscard"'
     rlRun "RpmSnapshotCreate"
     CleanupRegister 'rlRun "rsyslogCleanup"'

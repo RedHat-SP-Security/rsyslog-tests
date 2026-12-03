@@ -1316,9 +1316,152 @@ __rsyslog_restore_dev_log() {
   }
 
 
+true <<'=cut'
+=pod
+
+=head2 rsyslogGetPidFile
+
+Prints the pid file path used by the system rsyslogd.
+
+    rsyslogGetPidFile
+
+Uses C</var/run/syslogd.pid> on RHEL-like systems below version 8 and
+C</var/run/rsyslogd.pid> elsewhere (C</var/run> is a symlink to C</run>
+on current systems). This is the single shared pid file path selection
+for the library helpers and for tests that run rsyslogd manually and
+need to wait for its pid file.
+
+=cut
+
+rsyslogGetPidFile() {
+  if rlIsRHELLike '<8'; then
+    echo /var/run/syslogd.pid
+  else
+    echo /var/run/rsyslogd.pid
+  fi
+}
+
+true <<'=cut'
+=pod
+
+=head2 rsyslogPidIsLiveRsyslogd
+
+Verifies that the given PID belongs to a live rsyslogd process.
+
+    rsyslogPidIsLiveRsyslogd PID
+
+Returns 0 only when the process exists, is not an unreaped zombie and
+is really rsyslogd - both its comm name and the executable behind
+C</proc/<PID>/exe> are checked, so a PID reused by an unrelated process,
+including one that renamed itself to C<rsyslogd>, is not accepted.
+
+=cut
+
+rsyslogPidIsLiveRsyslogd() {
+  local pid="${1:-}" state exe
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  # alive?
+  kill -0 "$pid" 2>/dev/null || return 1
+  # an exited but not yet reaped rsyslogd (zombie) still answers kill -0
+  # and keeps its comm - only a live process counts
+  grep -q '^State:[[:space:]]*Z' "/proc/$pid/status" 2>/dev/null && return 1
+  # the comm name alone is spoofable, check the executable as well
+  grep -q '^rsyslogd$' "/proc/$pid/comm" 2>/dev/null || return 1
+  exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 1
+  exe="${exe% (deleted)}"
+  # the packaged binary (also covering suffixed rsyslogdX binaries) or an
+  # upstream-built one; a binary under /usr/sbin or /usr/local/sbin cannot
+  # be planted there by an unprivileged user
+  [[ "$exe" == /usr/sbin/rsyslogd* || "$exe" == /usr/local/sbin/rsyslogd* ]] || return 1
+  return 0
+}
+
+true <<'=cut'
+=pod
+
+=head2 rsyslogRemoveStalePidFile
+
+Removes a stale rsyslogd pid file so that the systemd service can start.
+
+    rsyslogRemoveStalePidFile
+
+A manually started rsyslogd (e.g. a foreground or debug instance run
+directly by a test) leaves its pid file behind when it exits or crashes
+and the file is then mislabeled (C<var_run_t> instead of the type the
+policy assigns), which makes the systemd service rsyslogd (C<syslogd_t>)
+fail to start with SELinux AVC denials on read/unlink. The pid file is
+only removed when it is empty or when the PID it refers to does not
+belong to a live rsyslogd (see rsyslogPidIsLiveRsyslogd), so the file of
+a live instance is never touched.
+
+The function runs automatically on every service start and restore done
+through this library, including direct C<rlServiceStart rsyslog> and
+C<rlServiceRestore rsyslog> calls (see the beakerlib wrappers below).
+
+=cut
+
+rsyslogRemoveStalePidFile() {
+  local pidfile pid
+  # check the daemon pid file from rsyslogGetPidFile plus all historically
+  # used path variants so that a stale file is caught regardless of the
+  # distro variant and of /var/run being or not being a symlink to /run;
+  # live instances are protected by the rsyslogPidIsLiveRsyslogd check
+  local pidfiles=(
+    "$(rsyslogGetPidFile)"
+    /var/run/rsyslogd.pid /run/rsyslogd.pid
+    /var/run/syslogd.pid /run/syslogd.pid
+  )
+  for pidfile in "${pidfiles[@]}"; do
+    [[ -e "$pidfile" ]] || continue
+    pid=$(cat "$pidfile" 2>/dev/null || true)
+    if rsyslogPidIsLiveRsyslogd "$pid"; then
+      rlLogInfo "rsyslogRemoveStalePidFile: $pidfile refers to a running rsyslogd (PID $pid), keeping it"
+      continue
+    fi
+    # empty file, dead or zombie PID, or a PID taken over by another process
+    rlLogInfo "rsyslogRemoveStalePidFile: removing stale pid file $pidfile"
+    rlRun "rm -f '$pidfile'" 0 "Remove stale pid file $pidfile"
+  done
+  return 0
+}
+
+# Wrap beakerlib's rlServiceStart and rlServiceRestore so that a stale
+# rsyslogd pid file is removed also when a test starts or restores the
+# rsyslog service directly instead of going through the library's
+# rsyslogServiceStart/rsyslogServiceRestore. The wrappers act only for
+# the rsyslog (and legacy syslog) service and delegate everything else
+# to the original beakerlib implementation unchanged.
+if ! declare -F __rsyslog_orig_rlServiceStart >/dev/null 2>&1; then
+  eval "__rsyslog_orig_rlServiceStart() $(declare -f rlServiceStart | tail -n +2)"
+  rlServiceStart() {
+    local svc
+    for svc in "$@"; do
+      case "$svc" in
+        rsyslog|syslog) rsyslogRemoveStalePidFile; break ;;
+      esac
+    done
+    __rsyslog_orig_rlServiceStart "$@"
+  }
+fi
+if ! declare -F __rsyslog_orig_rlServiceRestore >/dev/null 2>&1; then
+  eval "__rsyslog_orig_rlServiceRestore() $(declare -f rlServiceRestore | tail -n +2)"
+  rlServiceRestore() {
+    local svc
+    for svc in "$@"; do
+      case "$svc" in
+        rsyslog|syslog) rsyslogRemoveStalePidFile; break ;;
+      esac
+    done
+    __rsyslog_orig_rlServiceRestore "$@"
+  }
+fi
+
 rsyslogServiceStart() {
   local res=0
   rsyslogServiceStop || let res++
+  # a leftover mislabeled pid file of a manually started rsyslogd makes
+  # the systemd service fail to start with SELinux AVC denials; the
+  # rlServiceStart wrapper runs the cleanup when the service is started
   if [[ "$1" == "--valgrind" ]]; then
     rsyslogOut=( $(mktemp) "${rsyslogOut[@]}" )
     __INTERNAL_PrintText "starting rsyslog via valgrind" "LOG"
