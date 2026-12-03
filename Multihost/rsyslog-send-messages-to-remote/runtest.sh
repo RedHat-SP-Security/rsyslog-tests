@@ -71,7 +71,13 @@ start_syslog() {
     # stop rsyslogd
     rlRun 'kill \$(pidof rsyslogd)'
     rlRun 'sleep 5s'
-    pidof rsyslogd && { rlRun 'kill -9 \$(pidof rsyslogd)'; rlRun 'rm -f $PIDFILE'; }
+    pidof rsyslogd && rlRun 'kill -9 \$(pidof rsyslogd)'
+    # remove the pid file unconditionally - it is also left behind when
+    # rsyslogd exits cleanly or crashes on the signal, and a leftover file
+    # created by this manually started instance is mislabeled (var_run_t),
+    # which makes the systemd service rsyslogd (syslogd_t) fail to start
+    # with SELinux AVC denials in the tests that follow
+    rlRun 'rm -f $PIDFILE'
     :
   "
   case $MODE in
@@ -92,7 +98,16 @@ start_syslog() {
   # run restorecon /dev/log since it will have wrong context (because of manual start)
   # fixing context would avoid occasional AVC denials from other services trying to log
   [ -f /dev/log ] && rlRun "restorecon /dev/log"
-  rlRun "restorecon $PIDFILE"
+  # the pid file may not exist yet when rsyslogd is slow to initialize
+  # (e.g. imjournal processing on startup), wait for it a bit so that the
+  # relabel below is not silently skipped and a mislabeled file is left
+  # behind for the next rsyslogd start
+  local i
+  for i in 1 2 3 4 5; do
+    [ -f "$PIDFILE" ] && break
+    sleep 1
+  done
+  [ -f "$PIDFILE" ] && rlRun "restorecon $PIDFILE"
 }
 
 stop_syslog() {

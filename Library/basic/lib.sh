@@ -1319,6 +1319,23 @@ __rsyslog_restore_dev_log() {
 rsyslogServiceStart() {
   local res=0
   rsyslogServiceStop || let res++
+  # remove a stale pid file before starting the service - a manually started
+  # rsyslogd (e.g. a foreground/debug instance run by a test) leaves its pid
+  # file behind when it exits or crashes and the file is then mislabeled
+  # (var_run_t instead of the type the policy assigns), which makes the
+  # systemd service rsyslogd (syslogd_t) fail to start with SELinux AVC
+  # denials on read/unlink; only remove it when the PID it refers to is
+  # no longer running
+  local __rsyslog_service_pidfile='/run/rsyslogd.pid'
+  rlIsRHELLike '<8' && __rsyslog_service_pidfile='/run/syslogd.pid'
+  if [[ -s "$__rsyslog_service_pidfile" ]]; then
+    local __rsyslog_service_pid
+    __rsyslog_service_pid=$(cat "$__rsyslog_service_pidfile" 2>/dev/null || true)
+    if [[ -z "$__rsyslog_service_pid" ]] || ! kill -0 "$__rsyslog_service_pid" 2>/dev/null; then
+      rlLogInfo "rsyslogServiceStart: removing stale pid file $__rsyslog_service_pidfile"
+      rlRun "rm -f '$__rsyslog_service_pidfile'" 0 "Remove stale pid file"
+    fi
+  fi
   if [[ "$1" == "--valgrind" ]]; then
     rsyslogOut=( $(mktemp) "${rsyslogOut[@]}" )
     __INTERNAL_PrintText "starting rsyslog via valgrind" "LOG"
