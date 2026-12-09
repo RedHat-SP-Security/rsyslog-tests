@@ -1,0 +1,26 @@
+summary: 'RHEL-305183 experiment: NM dispatcher pipe2 sys_admin AVC vs fs.file-max'
+description: |
+    Deterministic micro-reproducer for RHEL-305183. Steps the fs.file-max
+    system-wide open-file limit up and down around the current allocated
+    file count while triggering the NetworkManager dispatcher chain
+    (dummy connection up/down, device reapply, and a direct in-domain run
+    of the 20-chrony-dhcp dispatcher script via runcon), collecting AVC,
+    SYSCALL and PROCTITLE records per leg.
+
+    Legs:
+    * baseline  - default fs.file-max
+    * watermark - fs.file-max set just above current allocated files
+    * over_hard - fs.file-max set below current allocated files
+    * restored  - original fs.file-max restored (control)
+
+    Denials under pressure are the expected outcome, not a test failure;
+    the test always exits 0 and reports per-leg denial counts.
+framework: shell
+test: runtest.sh
+require:
+  - audit
+  - NetworkManager
+  - chrony
+  - policycoreutils
+duration: 15m
+enabled: true
