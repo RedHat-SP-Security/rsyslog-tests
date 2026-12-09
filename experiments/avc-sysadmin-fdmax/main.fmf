@@ -16,7 +16,7 @@ description: |
     Denials under pressure are the expected outcome, not a test failure;
     the test always exits 0 and reports per-leg denial counts.
 framework: shell
-test: runtest.sh
+test: ./runtest.sh
 require:
   - audit
   - NetworkManager

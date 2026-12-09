@@ -1,0 +1,9 @@
+summary: Experiments for SELinux/kernel investigations (RHEL-305183)
+
+discover:
+  how: fmf
+  test:
+    - /experiments/avc-sysadmin-fdmax
+
+execute:
+  how: tmt
