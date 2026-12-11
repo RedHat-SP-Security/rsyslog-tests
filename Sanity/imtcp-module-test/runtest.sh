@@ -43,6 +43,8 @@ rlJournalStart
         CleanupRegister "rlRun 'rm -r $TmpDir' 0 'Removing tmp directory'"
         CleanupRegister "rlRun 'popd'"
         rlRun "pushd $TmpDir"
+        RunID="${TmpDir##*/}"
+        RemoteLogPrefix="/var/log/${RunID}-remote"
 
         rsyslogVersion 3 && {
           rlLogInfo "This is rsyslog v3, all tests will be skipped"
@@ -50,6 +52,7 @@ rlJournalStart
         }
 
         CleanupRegister 'rlRun "rlSEPortRestore"'
+        CleanupRegister "rlRun 'rm -f ${RemoteLogPrefix}50514.log ${RemoteLogPrefix}50515.log ${RemoteLogPrefix}50516.log'"
         
         # Check if 50514 is already present in the policy
         # If yes (F43), we only add the upper ports. If no (F41/42), we add all.
@@ -73,6 +76,7 @@ rlJournalStart
     rlPhaseEnd; }
 
     rlPhaseStartSetup "setup test env" && {
+        rlRun "rm -f ${RemoteLogPrefix}50514.log ${RemoteLogPrefix}50515.log ${RemoteLogPrefix}50516.log"
         CleanupRegister --mark '
           rlRun "rsyslogConfigReplace IMTCP-MODLOAD"
           rlRun "rsyslogConfigReplace IMTCP-RULES"
@@ -83,17 +87,19 @@ rlJournalStart
 module(load="imtcp.so")
 EOF
           rsyslogConfigReplace 'IMTCP-RULES' <<'EOF'
-template(name="TestDynFile" type="string" string="/var/log/%inputname%.log")
-
-ruleset(name="TestRuleSet"){ ##############################
-    *.* ?TestDynFile
-}
-
-input(type="imtcp" name="remote50514" port="50514" ruleset="TestRuleSet")
-input(type="imtcp" name="remote50515" port="50515" ruleset="TestRuleSet")
-input(type="imtcp" name="remote50516" port="50516" ruleset="TestRuleSet")
+input(type="imtcp" name="remote50514" port="50514")
+input(type="imtcp" name="remote50515" port="50515")
+input(type="imtcp" name="remote50516" port="50516")
 EOF
+          # Catch TCP-received messages by input name and stop processing to
+          # prevent forwarding loops.  This avoids ruleset routing, which is
+          # broken in rsyslog 8.2510.0.
           rsyslogConfigReplace 'IMTCP-RULES2' <<EOF
+template(name="TestDynFile" type="string" string="${RemoteLogPrefix}%inputname%.log")
+if \$inputname startswith "remote" then {
+    action(type="omfile" dynaFile="TestDynFile")
+    stop
+}
 local4.info   @@localhost:50514
 local5.info   @@localhost:50515
 local6.info   @@localhost:50516
@@ -105,8 +111,8 @@ EOF
           # Property filter at the top of RULES catches TCP-received messages
           # and stops processing to prevent forwarding loops.  This avoids
           # $InputTCPServerBindRuleset which is broken in rsyslog 8.2510.0.
-          rsyslogConfigReplace 'IMTCP-RULES2' <<'EOF'
-$template TestDynFile,"/var/log/%inputname%.log"
+          rsyslogConfigReplace 'IMTCP-RULES2' <<EOF
+\$template TestDynFile,"${RemoteLogPrefix}%inputname%.log"
 :inputname, startswith, "remote" ?TestDynFile
 & stop
 EOF
@@ -149,7 +155,7 @@ EOF
     rlAssertEquals "3 rsyslog instancies on IPv6 should be running" $IP6 3
     rlPhaseEnd; }
 
-    rlPhaseStartTest "Testing: \$InputTCPServerBindRuleset and TCP forwarding test" && {
+    rlPhaseStartTest "Testing: imtcp input delivery and TCP forwarding" && {
     rlRun "logger -p local4.info 'test message 50514'" 0 "Sending test message1 for port 50514"
     rlRun "logger -p local5.info 'test message 50515'" 0 "Sending test message2 for port 50515"
     rlRun "logger -p local6.info 'test message 50516'" 0 "Sending test message3 for port 50516"
@@ -157,9 +163,12 @@ EOF
     sleep 5
     rsyslogServiceStop
     sleep 3
-    rlRun "grep 'test message 50514' /var/log/remote50514.log" 0 "Checking that message1 was properly delivered"
-    rlRun "grep 'test message 50515' /var/log/remote50515.log" 0 "Checking that message2 was properly delivered"
-    rlRun "grep 'test message 50516' /var/log/remote50516.log" 0 "Checking that message3 was properly delivered"
+    for port in 50514 50515 50516; do
+      rlRun "for i in \$(seq 1 10); do [ -f ${RemoteLogPrefix}$port.log ] && break; sleep 1; done" 0 "Waiting for ${RemoteLogPrefix}$port.log"
+    done
+    rlRun "grep 'test message 50514' ${RemoteLogPrefix}50514.log" 0 "Checking that message1 was properly delivered"
+    rlRun "grep 'test message 50515' ${RemoteLogPrefix}50515.log" 0 "Checking that message2 was properly delivered"
+    rlRun "grep 'test message 50516' ${RemoteLogPrefix}50516.log" 0 "Checking that message3 was properly delivered"
     rlPhaseEnd; }
 
     rlPhaseStartCleanup 'cleanup test env' && {
