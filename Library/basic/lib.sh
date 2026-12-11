@@ -833,6 +833,21 @@ rsyslogSetup() {
     let res++
     Log "maybe you want to execute also: export rsyslogSuffix='installed'"
   }
+  # A previous test killed mid-cleanup (e.g. by a tmt timeout) can leave
+  # /etc/rsyslog.d deleted: rlFileRestore --clean is not atomic and every
+  # subsequent test would otherwise perpetuate the missing directory and
+  # fail confusingly on 'cat > /etc/rsyslog.d/...' (ENOENT). The directory
+  # is owned by the rsyslog package, so recreating it is always safe.
+  rlRun "mkdir -p /etc/rsyslog.d" 0 "Ensuring /etc/rsyslog.d exists"
+  # Fail-fast diagnostics: a leftover process holding port 514 from an
+  # interrupted earlier test would silently break every following test
+  # binding or connecting to this port.
+  if command -v ss >/dev/null 2>&1; then
+    local __rsyslog_lib_514_listener
+    __rsyslog_lib_514_listener=$(ss -tlnpH 'sport = :514' 2>/dev/null | grep -v '^State')
+    [[ -n "$__rsyslog_lib_514_listener" ]] && \
+      rlLogWarning "port 514/tcp is already listening, possible leftover from a previous test: $__rsyslog_lib_514_listener"
+  fi
   rlRun "rlFileBackup --clean --namespace rsyslog-lib /etc/rsyslog.conf /etc/rsyslog.d /etc/rsyslogd.d" 0-255
   rlRun "rlFileBackup --missing-ok /etc/systemd/journald.conf"
   if rlIsRHELLike '>=10'; then
