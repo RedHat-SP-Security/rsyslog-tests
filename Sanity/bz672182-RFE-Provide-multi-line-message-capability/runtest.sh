@@ -42,7 +42,9 @@ rlJournalStart
         CleanupRegister "rlRun 'rm -rf $TmpDir' 0 'Removing tmp directory'"
         CleanupRegister 'rlRun "popd"'
         rlRun "pushd $TmpDir"
-        CleanupRegister 'rlRun "rm -f /var/log/messages_localhost"'
+        RunID="${TmpDir##*/}"
+        LogFile="/var/log/${RunID}-messages_multiline"
+        CleanupRegister "rlRun 'rm -f $LogFile'"
         CleanupRegister 'rsyslogServiceRestore'
         CleanupRegister 'rlRun "rlFileRestore"'
         rlRun "rlFileBackup --clean '/etc/rsyslog.conf'"
@@ -51,7 +53,7 @@ rlJournalStart
           rsyslogConfigIsNewSyntax && rsyslogConfigAppend "MODULES" /etc/rsyslog.conf <<EOF
 module(load="imtcp" DisableLFDelimiter="on" AddtlFrameDelimiter="76")
 
-template(name="RemoteHost" type="string" string="/var/log/messages_%HOSTNAME%")
+template(name="RemoteHost" type="string" string="$LogFile")
 
 ruleset(name="remote"){ ##############################
 *.* ?RemoteHost
@@ -64,7 +66,7 @@ EOF
 \$ModLoad imtcp
 \$InputTCPServerDisableLFDelimiter on
 \$InputTCPServerAddtlFrameDelimiter 76
-\$template RemoteHost,"/var/log/messages_%HOSTNAME%"
+\$template RemoteHost,"$LogFile"
 *.* ?RemoteHost
 \$InputTCPServerRun 50514
 EOF
@@ -84,8 +86,8 @@ EOF
         else
           rlRun "netstat -putna"
           rlRun "echo -e \"localhost 1r\r2r\n3rL\" | nc -w 1 127.0.0.1 50514"
-          sleep 1s
-          rlAssertGrep "1r#0152r#0123r" /var/log/messages_localhost
+          rlWaitForMessage "1r#0152r#0123r" "$LogFile" 10
+          rlAssertGrep "1r#0152r#0123r" "$LogFile"
         fi
       tcfFin; }
       #PS1='[test] ' bash
