@@ -28,6 +28,9 @@ enabled: true
     extra-nitrate: TC#0138205
     adjust:
       - enabled: false
+        when: distro == rhel-10.0
+        continue: false
+      - enabled: false
         when: distro == rhel-10.2
         continue: false
       - enabled: false
