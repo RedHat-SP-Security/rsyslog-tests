@@ -31,6 +31,18 @@
 __INTERNAL_rsyslog_LIB_NAME="rsyslog/basic"
 __INTERNAL_rsyslog_LIB_VERSION=68
 
+# Timeout (seconds) for waiting on a valgrind-wrapped rsyslogd to
+# initialize or to print its leak report. Valgrind is significantly
+# slower on emulated / big-endian architectures, where 180 s was not
+# enough for the leak report of a large heap. Override via
+# RSYSLOG_VALGRIND_TIMEOUT.
+if [[ -z "$RSYSLOG_VALGRIND_TIMEOUT" ]]; then
+  case "$(uname -m)" in
+    s390x|ppc64le) RSYSLOG_VALGRIND_TIMEOUT=600;;
+    *) RSYSLOG_VALGRIND_TIMEOUT=180;;
+  esac
+fi
+
 : <<'=cut'
 =pod
 
@@ -1095,7 +1107,7 @@ rsyslogServerStart() {
     valgrind --leak-check=full rsyslogd $SYSLOGD_OPTIONS -n -d -i $rsyslogServerPidFile -f $rsyslogServerConf > $rsyslogServerOut 2>&1 &
     [[ -n "$DEBUG" ]] && tail -f $rsyslogServerOut &
     local i
-    for ((i=180; i>0; i--)); do
+    for ((i=RSYSLOG_VALGRIND_TIMEOUT; i>0; i--)); do
       grep -Eq 'RSYSLOGD INITIALIZED|rsyslogd: initialization completed' $rsyslogServerOut && {
         echo
         [[ -n "$DEBUG" ]] && kill $!
@@ -1163,7 +1175,7 @@ rsyslogServerStop() {
 
   if [[ "$1" == "--valgrind" ]]; then
     local i
-    for ((i=180; i>0; i--)); do
+    for ((i=RSYSLOG_VALGRIND_TIMEOUT; i>0; i--)); do
       if grep -q '== ERROR SUMMARY' "$rsyslogServerOut"; then
         echo
         rm -f $rsyslogServerPidFile
@@ -1468,7 +1480,7 @@ rsyslogServiceStart() {
     valgrind --leak-check=full rsyslogd -n -d -i $rsyslogPidFile -f $rsyslogConf > $rsyslogOut 2>&1 &
     [[ -n ""$DEBUG ]] && tail -f $rsyslogOut &
     local i
-    for ((i=180; i>0; i--)); do
+    for ((i=RSYSLOG_VALGRIND_TIMEOUT; i>0; i--)); do
       grep -Eq 'RSYSLOGD INITIALIZED|rsyslogd: initialization completed' $rsyslogOut && {
         echo
         [[ -n ""$DEBUG ]] && kill $!
@@ -1498,7 +1510,7 @@ rsyslogServiceStop() {
       kill $(cat $rsyslogPidFile)
     }
     local i
-    for ((i=180; i>0; i--)); do
+    for ((i=RSYSLOG_VALGRIND_TIMEOUT; i>0; i--)); do
       grep -q '== ERROR SUMMARY' $rsyslogOut && {
         echo
         rm -f $rsyslogPidFile
