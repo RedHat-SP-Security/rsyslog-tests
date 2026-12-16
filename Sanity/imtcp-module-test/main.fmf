@@ -5,11 +5,13 @@ description: |+
 
     $InputTCPMaxListener
     $InputTCPServerRun
+    $InputTCPServerBindRuleset
     $InputTCPServerInputName
 
     moreover the test is also using/testing:
 
     logging with dynamic filenames using template
+    $RuleSet
     TCP IPv4 forwarding
 
 contact: Dalibor Pospíšil <dapospis@redhat.com>
