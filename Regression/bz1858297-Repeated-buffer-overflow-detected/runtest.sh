@@ -50,6 +50,24 @@ rlJournalStart && {
     rlRun "echo -e '[Service]\nLimitNOFILE=16384' > /etc/systemd/system/rsyslog.service.d/10-LimitNOFILE.conf"
     rlRun "ulimit -n 16384"
     rlRun "systemctl daemon-reload"
+
+    # The 1024 'sleep | nc' pipelines opened in the test phase create 1024
+    # pipes owned by root, which reaches the default fs.pipe-user-pages-soft
+    # limit (16 pages per pipe * 1024 = 16384). Once at the limit, the kernel
+    # probes CAP_SYS_RESOURCE/CAP_SYS_ADMIN on every new pipe created by root
+    # (alloc_pipe_info()), so unrelated processes running as root (e.g.
+    # nm-dispatcher on a DHCP event) emit harmless (success=yes) AVC denials
+    # that trip the framework's AVC check. Lift the per-user pipe soft limit
+    # for the test duration.
+    # See RHEL-305183, RHEL-110052 and Fedora BZ 2334064 for details.
+    if sysctl -n fs.pipe-user-pages-soft >/dev/null 2>&1; then
+        saved_pipe_soft=$(sysctl -n fs.pipe-user-pages-soft)
+        CleanupRegister "rlRun 'sysctl -w fs.pipe-user-pages-soft=$saved_pipe_soft' 0-255 'Restoring fs.pipe-user-pages-soft'"
+        rlRun "sysctl -w fs.pipe-user-pages-soft=0" 0 "Lifting fs.pipe-user-pages-soft for the test duration"
+    else
+        rlLogInfo "fs.pipe-user-pages-soft not available on this kernel, skipping"
+    fi
+
     cat >ca.tmpl <<EOF
 organization = "Red Hat"
 unit = "GSS"
